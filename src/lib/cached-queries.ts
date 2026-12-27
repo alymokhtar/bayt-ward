@@ -1276,6 +1276,7 @@ export const getCachedTopProducts = unstable_cache(
         quantitySold: number;
         revenue: number;
         profit: number;
+        missingCostRows: number;
       }[]
     >`
       WITH sales_by_product AS (
@@ -1283,7 +1284,8 @@ export const getCachedTopProducts = unstable_cache(
           pv."productId",
           SUM(si.quantity)::int AS "quantitySold",
           SUM(si."totalPrice")::float AS revenue,
-          SUM(si."totalPrice" - si."costPrice" * si.quantity)::float AS profit
+          SUM(si."totalPrice" - si."costPrice" * si.quantity)::float AS profit,
+          COUNT(*) FILTER (WHERE si."costPrice" <= 0)::int AS "missingCostRows"
         FROM "SaleItem" si
         INNER JOIN "Sale" s ON si."saleId" = s.id
         INNER JOIN "ProductVariant" pv ON si."variantId" = pv.id
@@ -1298,7 +1300,8 @@ export const getCachedTopProducts = unstable_cache(
           pv."productId",
           SUM(ri.quantity)::int AS "returnedQuantity",
           SUM(ri."totalPrice")::float AS "returnedRevenue",
-          SUM(ri."totalPrice" - ri."costPrice" * ri.quantity)::float AS "returnedProfit"
+          SUM(ri."totalPrice" - ri."costPrice" * ri.quantity)::float AS "returnedProfit",
+          COUNT(*) FILTER (WHERE ri."costPrice" <= 0)::int AS "missingCostRows"
         FROM "ReturnItem" ri
         INNER JOIN "Return" r ON ri."returnId" = r.id
         INNER JOIN "Sale" s ON r."saleId" = s.id
@@ -1314,7 +1317,8 @@ export const getCachedTopProducts = unstable_cache(
           COALESCE(s."productId", r."productId") AS "productId",
           COALESCE(s."quantitySold", 0) - COALESCE(r."returnedQuantity", 0) AS "quantitySold",
           COALESCE(s.revenue, 0) - COALESCE(r."returnedRevenue", 0) AS revenue,
-          COALESCE(s.profit, 0) - COALESCE(r."returnedProfit", 0) AS profit
+          COALESCE(s.profit, 0) - COALESCE(r."returnedProfit", 0) AS profit,
+          COALESCE(s."missingCostRows", 0) + COALESCE(r."missingCostRows", 0) AS "missingCostRows"
         FROM sales_by_product s
         FULL OUTER JOIN returns_by_product r ON s."productId" = r."productId"
       )
@@ -1323,7 +1327,8 @@ export const getCachedTopProducts = unstable_cache(
         COALESCE(p."nameAr", p.name) AS "productName",
         totals."quantitySold",
         totals.revenue,
-        totals.profit
+        totals.profit,
+        totals."missingCostRows"
       FROM net_product_totals totals
       INNER JOIN "Product" p ON p.id = totals."productId"
       ORDER BY totals.revenue DESC

@@ -22,6 +22,7 @@ const PROTECTED_ROUTES = [
   "/reports",
   "/employees",
   "/settings",
+  "/assistant",
 ];
 
 /** Public storefront paths rewritten from dashboard URLs for guests */
@@ -136,6 +137,8 @@ export const config = {
     "/employees/:path*",
     "/settings",
     "/settings/:path*",
+    "/assistant",
+    "/assistant/:path*",
     "/login",
   ],
 };
