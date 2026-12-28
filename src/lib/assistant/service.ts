@@ -16,13 +16,16 @@ import {
 import { callGroq, type GroqRateLimitError } from "./groq-provider";
 import { sendGeminiRequest } from "./gemini-provider";
 import {
+  createToollessAdvisoryRequest,
   requestWithGeminiFallback,
   runGeminiFallback,
+  TOOLLESS_ADVISORY_NOTICE,
   type AssistantProvider,
   type AssistantProviderPhase,
 } from "./provider-fallback";
 import type {
   AssistantFunctionCall,
+  AssistantProviderCompletion,
   AssistantProviderRequest,
 } from "./provider-contract";
 import { searchIfExplicitlyRequested } from "./tavily-search";
@@ -138,6 +141,22 @@ export async function runAssistant(
     if (remaining <= 0) throw new Error("GROQ_TIMEOUT");
     return Math.min(limits.timeoutMs, MAX_PROVIDER_CALL_TIMEOUT_MS, remaining);
   };
+  const callGeminiWithoutTools = async (
+    requestOptions: AssistantProviderRequest,
+  ): Promise<AssistantProviderCompletion> => {
+    if (!geminiConfig) throw new Error("GEMINI_NOT_CONFIGURED");
+    const completion = await sendGeminiRequest(
+      geminiConfig,
+      createToollessAdvisoryRequest(requestOptions),
+    );
+    if (completion.toolCalls.length > 0) {
+      throw new Error("GEMINI_TOOL_CALL_WITHOUT_TOOLS");
+    }
+    return {
+      ...completion,
+      content: `${TOOLLESS_ADVISORY_NOTICE}\n\n${completion.content}`.trim(),
+    };
+  };
 
   let researchContext: string | null = null;
   let researchUnavailable = false;
@@ -202,6 +221,10 @@ export async function runAssistant(
         () => sendGeminiRequest(geminiConfig, requestOptions),
         groqRateLimitError,
         phase,
+        () => callGeminiWithoutTools({
+          ...requestOptions,
+          timeoutMs: getRequestTimeout(),
+        }),
       );
     }
 
@@ -209,6 +232,12 @@ export async function runAssistant(
       () => callGroq(requestOptions),
       geminiConfig ? () => sendGeminiRequest(geminiConfig, requestOptions) : null,
       phase,
+      geminiConfig
+        ? () => callGeminiWithoutTools({
+            ...requestOptions,
+            timeoutMs: getRequestTimeout(),
+          })
+        : null,
     );
     selectedProvider = routed.provider;
     if (routed.provider === "gemini") {

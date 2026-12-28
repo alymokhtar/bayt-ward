@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GroqRateLimitError } from "./groq-provider";
-import { sendGeminiRequest } from "./gemini-provider";
-import { requestWithGeminiFallback } from "./provider-fallback";
+import { GeminiProviderError, sendGeminiRequest } from "./gemini-provider";
+import {
+  createToollessAdvisoryRequest,
+  requestWithGeminiFallback,
+} from "./provider-fallback";
 
 function rateLimitError(category: "rate_limit" | "quota_exceeded" = "rate_limit") {
   return new GroqRateLimitError({
@@ -175,6 +178,139 @@ test("a tool-follow-up Groq 429 can use Gemini with normalized tool history", as
     name: "get_inventory_status",
     content: JSON.stringify({ summary: "ملخص مخزون", facts: [] }),
   });
+});
+
+test("a tools-phase Gemini 400 retries once without tools and marks the answer advisory", async () => {
+  const tool = {
+    type: "function" as const,
+    function: {
+      name: "get_inventory_status",
+      description: "Read inventory status.",
+      parameters: { type: "object", properties: {} },
+    },
+  };
+  const options = {
+    messages: [
+      { role: "system", content: "Answer from system data." },
+      { role: "user", content: "ما المخزون الحالي؟" },
+      { role: "assistant", content: "إجابة سابقة قديمة." },
+      {
+        role: "assistant",
+        tool_calls: [{
+          id: "call_1",
+          type: "function",
+          function: { name: "get_inventory_status", arguments: "{}" },
+        }],
+      },
+      {
+        role: "tool",
+        tool_call_id: "call_1",
+        name: "get_inventory_status",
+        content: JSON.stringify({ summary: "بيانات اختبار" }),
+      },
+    ],
+    tools: [tool],
+    timeoutMs: 2000,
+  };
+  const bodies: Array<Record<string, unknown>> = [];
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    bodies.push(body);
+    if (bodies.length === 1) {
+      return Response.json({ error: { status: "INVALID_ARGUMENT" } }, { status: 400 });
+    }
+    return Response.json({
+      choices: [{ message: { content: "إجابة استرشادية." }, finish_reason: "stop" }],
+    });
+  };
+  const groqError = rateLimitError();
+  const config = { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" };
+  const result = await requestWithGeminiFallback(
+    async () => { throw groqError; },
+    () => sendGeminiRequest(config, options, fakeFetch),
+    "tools",
+    () => sendGeminiRequest(
+      config,
+      createToollessAdvisoryRequest(options),
+      fakeFetch,
+    ),
+  );
+
+  assert.equal(result.provider, "gemini");
+  assert.equal(result.completion.content, "إجابة استرشادية.");
+  assert.equal(bodies.length, 2);
+  assert.ok(Array.isArray(bodies[0].tools));
+  assert.equal(bodies[1].tools, undefined);
+  const retryMessages = bodies[1].messages as Array<Record<string, unknown>>;
+  assert.deepEqual(retryMessages.map((message) => message.role), [
+    "system",
+    "user",
+  ]);
+  assert.match(String(retryMessages[0].content), /إجابة استرشادية/);
+  assert.equal(retryMessages[1].content, "ما المخزون الحالي؟");
+});
+
+test("a failed tool-less retry returns the original Groq rate-limit error", async () => {
+  const groqError = rateLimitError("quota_exceeded");
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  let requestCount = 0;
+  const fakeFetch: typeof fetch = async () => {
+    requestCount += 1;
+    return Response.json({ error: { status: "INVALID_ARGUMENT" } }, { status: 400 });
+  };
+  const options = {
+    messages: [{ role: "user", content: "مبيعات اليوم" }],
+    tools: [{
+      type: "function" as const,
+      function: {
+        name: "get_sales_summary",
+        description: "Read sales.",
+        parameters: { type: "object", properties: {} },
+      },
+    }],
+  };
+  const config = { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" };
+
+  try {
+    await assert.rejects(
+      () => requestWithGeminiFallback(
+        async () => { throw groqError; },
+        () => sendGeminiRequest(config, options, fakeFetch),
+        "tools",
+        () => sendGeminiRequest(
+          config,
+          createToollessAdvisoryRequest(options),
+          fakeFetch,
+        ),
+      ),
+      (error: unknown) => error === groqError,
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(requestCount, 2);
+  assert.equal(groqError.category, "quota_exceeded");
+  assert.equal(groqError.retryAfterSeconds, 12);
+});
+
+test("a Gemini 400 outside the tools phase does not trigger the tool-less retry", async () => {
+  const groqError = rateLimitError();
+  let retryCalled = false;
+  await assert.rejects(
+    () => requestWithGeminiFallback(
+      async () => { throw groqError; },
+      async () => { throw new GeminiProviderError("GEMINI_REQUEST_REJECTED", 400); },
+      "initial",
+      async () => {
+        retryCalled = true;
+        return "unexpected";
+      },
+    ),
+    (error: unknown) => error === groqError,
+  );
+  assert.equal(retryCalled, false);
 });
 
 test("a Gemini fallback logs only its symbolic reason, status, and request phase", async () => {
