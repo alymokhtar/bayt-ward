@@ -89,7 +89,18 @@ test("a tool-follow-up Groq 429 can use Gemini with normalized tool history", as
     function: {
       name: "get_inventory_status",
       description: "Read inventory status.",
-      parameters: { type: "object", properties: {} },
+      parameters: {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          channel: { type: "string", enum: ["ALL", "POS", "ONLINE"] },
+          productName: { type: "string", minLength: 2, maxLength: 100 },
+          limit: { type: "integer", minimum: 1, maximum: 10, default: 5 },
+        },
+        required: ["productName"],
+        anyOf: [{ required: ["channel"] }],
+      },
     },
   };
   const messages: Array<Record<string, unknown>> = [
@@ -135,6 +146,22 @@ test("a tool-follow-up Groq 429 can use Gemini with normalized tool history", as
   assert.equal(result.provider, "gemini");
   assert.equal(result.completion.content, "هذه نتائج المخزون.");
   assert.equal(result.completion.toolCalls.length, 0);
+  assert.deepEqual(outgoingBody?.tools, [{
+    type: "function",
+    function: {
+      name: "get_inventory_status",
+      description: "Read inventory status.",
+      parameters: {
+        type: "object",
+        properties: {
+          channel: { type: "string", enum: ["ALL", "POS", "ONLINE"] },
+          productName: { type: "string" },
+          limit: { type: "integer" },
+        },
+        required: ["productName"],
+      },
+    },
+  }]);
   const outgoingMessages = outgoingBody?.messages as Array<Record<string, unknown>>;
   assert.equal(outgoingMessages[2].content, null);
   assert.deepEqual(outgoingMessages[2].tool_calls, [{

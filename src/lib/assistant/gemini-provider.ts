@@ -3,6 +3,7 @@ import {
   parseAssistantProviderCompletion,
   type AssistantProviderCompletion,
   type AssistantProviderRequest,
+  type AssistantToolDefinition,
 } from "./provider-contract";
 import type { GeminiConfig } from "./config";
 
@@ -56,6 +57,66 @@ export class GeminiProviderError extends Error {
     super(code);
     this.name = "GeminiProviderError";
   }
+}
+
+const GEMINI_SCHEMA_TYPES = new Set([
+  "object",
+  "array",
+  "string",
+  "integer",
+  "number",
+  "boolean",
+]);
+
+function normalizeGeminiSchema(schema: unknown): Record<string, unknown> {
+  if (!isRecord(schema) || typeof schema.type !== "string" || !GEMINI_SCHEMA_TYPES.has(schema.type)) {
+    throw new GeminiProviderError("GEMINI_INVALID_TOOL_SCHEMA", null, "schema_error");
+  }
+
+  const normalized: Record<string, unknown> = { type: schema.type };
+  if (typeof schema.description === "string") {
+    normalized.description = schema.description;
+  }
+  if (Array.isArray(schema.required)) {
+    if (!schema.required.every((item) => typeof item === "string")) {
+      throw new GeminiProviderError("GEMINI_INVALID_TOOL_SCHEMA", null, "schema_error");
+    }
+    normalized.required = schema.required;
+  }
+  if (Array.isArray(schema.enum)) {
+    if (!schema.enum.every((item) => typeof item === "string")) {
+      throw new GeminiProviderError("GEMINI_INVALID_TOOL_SCHEMA", null, "schema_error");
+    }
+    normalized.enum = schema.enum;
+  }
+  if (schema.properties !== undefined) {
+    if (!isRecord(schema.properties)) {
+      throw new GeminiProviderError("GEMINI_INVALID_TOOL_SCHEMA", null, "schema_error");
+    }
+    normalized.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([name, propertySchema]) => [
+        name,
+        normalizeGeminiSchema(propertySchema),
+      ]),
+    );
+  }
+  if (schema.items !== undefined) {
+    normalized.items = normalizeGeminiSchema(schema.items);
+  }
+  return normalized;
+}
+
+function normalizeGeminiTools(
+  tools: AssistantToolDefinition[],
+): AssistantToolDefinition[] {
+  return tools.map((tool) => ({
+    type: "function",
+    function: {
+      name: tool.function.name,
+      description: tool.function.description,
+      parameters: normalizeGeminiSchema(tool.function.parameters),
+    },
+  }));
 }
 
 function normalizeToolMessages(
@@ -151,7 +212,7 @@ export async function sendGeminiRequest(
     stream: false,
   };
   if (options.tools?.length) {
-    requestBody.tools = options.tools;
+    requestBody.tools = normalizeGeminiTools(options.tools);
     requestBody.tool_choice = "auto";
   }
   assertSafeGroqRequest(requestBody);
