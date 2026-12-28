@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sendGroqRequest } from "./groq-provider";
 
-test("the final Groq request body is screened and browser search receives only its isolated query", async () => {
+test("the final Groq request body is screened and only supplied tools are sent", async () => {
   let outgoingBody: Record<string, unknown> | undefined;
   const fakeFetch: typeof fetch = async (_input, init) => {
     outgoingBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -15,20 +15,29 @@ test("the final Groq request body is screened and browser search receives only i
     model: "openai/gpt-oss-20b",
   };
 
+  const tool = {
+    type: "function" as const,
+    function: {
+      name: "get_sales_summary",
+      description: "Read a sales summary.",
+      parameters: { type: "object", properties: {} },
+    },
+  };
   await sendGroqRequest(config, {
-    browserSearch: true,
+    tools: [tool],
     messages: [
-      { role: "system", content: "Search general public information only." },
-      { role: "user", content: "Latest fashion trends in Egypt" },
+      { role: "system", content: "Read business data only using approved tools." },
+      { role: "user", content: "ما إجمالي المبيعات؟" },
     ],
   }, fakeFetch);
 
   assert.ok(outgoingBody);
   const serialized = JSON.stringify(outgoingBody);
-  assert.match(serialized, /Latest fashion trends in Egypt/);
+  assert.match(serialized, /ما إجمالي المبيعات/);
   assert.doesNotMatch(serialized, /customerName|phone|invoiceNumber|code_interpreter/);
   assert.doesNotMatch(serialized, /test-key-not-a-secret|productId|customerId/);
-  assert.deepEqual(outgoingBody.tools, [{ type: "browser_search" }]);
+  assert.deepEqual(outgoingBody.tools, [tool]);
+  assert.doesNotMatch(serialized, /browser_search|browser_open/);
   assert.equal(outgoingBody.model, "openai/gpt-oss-20b");
 });
 

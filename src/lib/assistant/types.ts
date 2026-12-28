@@ -60,6 +60,6 @@ export interface AssistantReply {
   tables: AssistantTable[];
   warnings: string[];
   sources: AssistantSource[];
-  provider: "Groq";
+  provider: "groq" | "gemini";
   researchPerformed: boolean;
 }

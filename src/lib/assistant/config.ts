@@ -2,6 +2,16 @@ const ALLOWED_MODELS = new Set([
   "openai/gpt-oss-20b",
   "openai/gpt-oss-120b",
 ]);
+const ALLOWED_GEMINI_MODELS = new Set(["gemini-3.5-flash-lite"]);
+
+export interface GeminiConfig {
+  apiKey: string;
+  model: string;
+}
+
+export interface TavilyConfig {
+  apiKey: string;
+}
 
 export function isAssistantEnabled(): boolean {
   return process.env.ASSISTANT_ENABLED?.trim().toLowerCase() === "true";
@@ -54,6 +64,16 @@ export function getAssistantLimits() {
   };
 }
 
-export function supportsBrowserSearch(model: string): boolean {
-  return ALLOWED_MODELS.has(model);
+export function getGeminiConfig(): GeminiConfig | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const model = process.env.ASSISTANT_GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  if (!ALLOWED_GEMINI_MODELS.has(model)) return null;
+  return { apiKey, model };
+}
+
+export function getTavilyConfig(): TavilyConfig | null {
+  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  return apiKey ? { apiKey } : null;
 }

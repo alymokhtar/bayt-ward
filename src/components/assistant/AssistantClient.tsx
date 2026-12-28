@@ -347,7 +347,12 @@ export function AssistantClient() {
                     <span>{message.role === "user" ? "أنت" : "مساعد بيت ورد"}</span>
                     {message.provider && (
                       <span className="rounded-full bg-gold/10 px-2 py-1 text-[10px]">
-                        {message.provider}{message.researchPerformed ? " · بحث ويب" : ""}
+                        {message.provider === "gemini"
+                          ? "Gemini"
+                          : message.provider === "groq"
+                            ? "Groq"
+                            : message.provider}
+                        {message.researchPerformed ? " · بحث ويب" : ""}
                       </span>
                     )}
                   </div>
