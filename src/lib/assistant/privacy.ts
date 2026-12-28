@@ -142,10 +142,148 @@ export function requiresResearch(question: string): boolean {
   );
 }
 
-export function removeUnsupportedNumericSentences(answer: string): string {
-  return answer
-    .split(/(?<=[.!؟?])\s+|\n+/)
-    .filter((sentence) => !/[\d\u0660-\u0669\u06f0-\u06f9]/.test(sentence))
+const NUMERIC_DIGIT_PATTERN = /[\d\u0660-\u0669\u06f0-\u06f9]/;
+const MARKDOWN_HEADING_PATTERN = /^ {0,3}#{1,6}(?:[ \t]+|$)/;
+const MARKDOWN_FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
+const MARKDOWN_LIST_PATTERN = /^(\s{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)(.*)$/;
+const MARKDOWN_TABLE_DIVIDER_PATTERN =
+  /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+function isMarkdownTableStart(lines: string[], index: number): boolean {
+  return Boolean(
+    lines[index]?.includes("|") &&
+    lines[index + 1] &&
+    MARKDOWN_TABLE_DIVIDER_PATTERN.test(lines[index + 1]),
+  );
+}
+
+function sanitizePlainText(value: string): string {
+  return value
+    .split(/(?<=[.!؟?])\s+/)
+    .filter((sentence) => !NUMERIC_DIGIT_PATTERN.test(sentence))
     .join(" ")
     .trim();
+}
+
+function appendBlankLineIfNeeded(lines: string[]): void {
+  if (lines.length > 0 && lines[lines.length - 1] !== "") {
+    lines.push("");
+  }
+}
+
+export function removeUnsupportedNumericSentences(answer: string): string {
+  const inputLines = answer.replace(/\r\n?/g, "\n").split("\n");
+  const outputLines: string[] = [];
+  let previousKind: "block" | "list" | "plain" | "blank" | null = null;
+
+  for (let index = 0; index < inputLines.length;) {
+    const line = inputLines[index];
+    if (!line.trim()) {
+      if (outputLines.length > 0 && outputLines[outputLines.length - 1] !== "") {
+        outputLines.push("");
+      }
+      previousKind = "blank";
+      index += 1;
+      continue;
+    }
+
+    const fence = line.match(MARKDOWN_FENCE_PATTERN);
+    if (fence) {
+      appendBlankLineIfNeeded(outputLines);
+      const marker = fence[1][0];
+      const markerLength = fence[1].length;
+      const block = [line];
+      index += 1;
+
+      while (index < inputLines.length) {
+        const codeLine = inputLines[index];
+        block.push(codeLine);
+        index += 1;
+        const closingFence = codeLine.match(MARKDOWN_FENCE_PATTERN);
+        if (
+          closingFence &&
+          closingFence[1][0] === marker &&
+          closingFence[1].length >= markerLength
+        ) {
+          break;
+        }
+      }
+
+      outputLines.push(...block);
+      previousKind = "block";
+      continue;
+    }
+
+    if (isMarkdownTableStart(inputLines, index)) {
+      appendBlankLineIfNeeded(outputLines);
+      const block = [line, inputLines[index + 1]];
+      index += 2;
+      while (
+        index < inputLines.length &&
+        inputLines[index].trim() &&
+        inputLines[index].includes("|")
+      ) {
+        block.push(inputLines[index]);
+        index += 1;
+      }
+      outputLines.push(...block);
+      previousKind = "block";
+      continue;
+    }
+
+    if (MARKDOWN_HEADING_PATTERN.test(line)) {
+      appendBlankLineIfNeeded(outputLines);
+      outputLines.push(line);
+      previousKind = "block";
+      index += 1;
+      continue;
+    }
+
+    const listItem = line.match(MARKDOWN_LIST_PATTERN);
+    if (listItem) {
+      if (previousKind !== "list") {
+        appendBlankLineIfNeeded(outputLines);
+      }
+      const content = sanitizePlainText(listItem[2]);
+      if (content) {
+        outputLines.push(`${listItem[1]}${content}`);
+        previousKind = "list";
+      } else {
+        previousKind = "blank";
+      }
+      index += 1;
+      continue;
+    }
+
+    const quote = line.match(/^(\s{0,3}>\s?)(.*)$/);
+    if (quote) {
+      if (previousKind !== "block") {
+        appendBlankLineIfNeeded(outputLines);
+      }
+      const content = sanitizePlainText(quote[2]);
+      if (content) {
+        outputLines.push(`${quote[1]}${content}`);
+        previousKind = "block";
+      } else {
+        previousKind = "blank";
+      }
+      index += 1;
+      continue;
+    }
+
+    if (previousKind === "block" || previousKind === "list") {
+      appendBlankLineIfNeeded(outputLines);
+    }
+    const text = sanitizePlainText(line);
+    outputLines.push(text);
+    previousKind = text ? "plain" : "blank";
+    index += 1;
+  }
+
+  return outputLines.join("\n").trim();
+}
+
+export function cleanAnswer(answer: string): string {
+  const cleaned = removeUnsupportedNumericSentences(answer);
+  return cleaned || "أرفقت نتائج النظام الموثقة في البطاقات. لم أعرض أرقامًا في النص كي تبقى الأرقام مرتبطة مباشرة بمصدرها.";
 }

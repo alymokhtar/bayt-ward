@@ -8,8 +8,8 @@ import {
 import {
   assertSafeConversation,
   assertSafeProviderPayload,
+  cleanAnswer,
   prepareResearchQuery,
-  removeUnsupportedNumericSentences,
   requiresResearch,
   AssistantPrivacyError,
 } from "./privacy";
@@ -84,11 +84,6 @@ function uniqueFacts(facts: AssistantFact[]): AssistantFact[] {
     seen.add(key);
     return true;
   });
-}
-
-function cleanAnswer(answer: string): string {
-  const cleaned = removeUnsupportedNumericSentences(answer);
-  return cleaned || "أرفقت نتائج النظام الموثقة في البطاقات. لم أعرض أرقامًا في النص كي تبقى الأرقام مرتبطة مباشرة بمصدرها.";
 }
 
 export async function runAssistant(
