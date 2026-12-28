@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/Card";
+import { AssistantMarkdown } from "@/components/assistant/AssistantMarkdown";
 import type { AssistantFact, AssistantSource, AssistantTable } from "@/lib/assistant/types";
 
 interface DisplayMessage {
@@ -334,9 +335,13 @@ export function AssistantClient() {
                       </span>
                     )}
                   </div>
-                  <p className="whitespace-pre-wrap break-words text-sm leading-7 text-brown">
-                    {message.content}
-                  </p>
+                  {message.role === "assistant" ? (
+                    <AssistantMarkdown content={message.content} />
+                  ) : (
+                    <p dir="rtl" className="whitespace-pre-wrap break-words text-sm leading-7 text-brown">
+                      {message.content}
+                    </p>
+                  )}
                   {message.facts && <Facts facts={message.facts} />}
                   {message.tables && <Tables tables={message.tables} />}
                   {!!message.warnings?.length && (

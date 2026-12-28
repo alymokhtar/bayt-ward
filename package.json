@@ -33,12 +33,14 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "lucide-react": "^1.17.0",
-    "react-icons": "^4.11.0",
-    "next": "16.2.9",
+    "next": "16.5.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "react-icons": "^4.11.0",
+    "react-markdown": "^10.1.0",
     "recharts": "^3.8.1",
-    "zod": "^4.4.3"
+    "remark-gfm": "^4.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -48,7 +50,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.9",
+    "eslint-config-next": "16.5.3",
     "prisma": "^6.19.0",
     "tailwindcss": "^4",
     "tsx": "^4.22.4",
