@@ -23,7 +23,7 @@ export class GeminiProviderError extends Error {
 function normalizeToolMessages(
   messages: AssistantProviderRequest["messages"],
 ): AssistantProviderRequest["messages"] {
-  const toolIds = new Map<string, string>();
+  const toolIds = new Map<string, { id: string; name: string }>();
   let nextToolId = 0;
 
   const normalized = messages.map((message) => {
@@ -33,15 +33,36 @@ function normalizeToolMessages(
           throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
         }
         const call = rawCall as Record<string, unknown>;
-        if (typeof call.id !== "string" || toolIds.has(call.id)) {
+        const fn = call.function;
+        if (
+          typeof call.id !== "string" ||
+          toolIds.has(call.id) ||
+          call.type !== "function" ||
+          !fn ||
+          typeof fn !== "object"
+        ) {
+          throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
+        }
+        const functionCall = fn as Record<string, unknown>;
+        if (
+          typeof functionCall.name !== "string" ||
+          typeof functionCall.arguments !== "string"
+        ) {
           throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
         }
         const normalizedId = `gemini_tool_call_${++nextToolId}`;
-        toolIds.set(call.id, normalizedId);
-        return { ...call, id: normalizedId };
+        toolIds.set(call.id, { id: normalizedId, name: functionCall.name });
+        return {
+          id: normalizedId,
+          type: "function",
+          function: {
+            name: functionCall.name,
+            arguments: functionCall.arguments,
+          },
+        };
       });
       return {
-        ...message,
+        role: "assistant",
         content: typeof message.content === "string" && message.content
           ? message.content
           : null,
@@ -52,18 +73,20 @@ function normalizeToolMessages(
     if (message.role === "tool") {
       if (
         typeof message.tool_call_id !== "string" ||
+        typeof message.name !== "string" ||
         typeof message.content !== "string"
       ) {
         throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
       }
-      const toolCallId = toolIds.get(message.tool_call_id);
-      if (!toolCallId) {
+      const toolCall = toolIds.get(message.tool_call_id);
+      if (!toolCall || message.name !== toolCall.name) {
         throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
       }
       toolIds.delete(message.tool_call_id);
       return {
         role: "tool",
-        tool_call_id: toolCallId,
+        tool_call_id: toolCall.id,
+        name: toolCall.name,
         content: message.content,
       };
     }

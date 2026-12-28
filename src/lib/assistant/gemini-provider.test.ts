@@ -86,3 +86,35 @@ test("Gemini rejects personal data before making a provider request", async () =
   );
   assert.equal(called, false);
 });
+
+test("Gemini rejects tool responses that do not match the declared function", async () => {
+  let called = false;
+  const fakeFetch: typeof fetch = async () => {
+    called = true;
+    return Response.json({ choices: [] });
+  };
+  const messages = [
+    { role: "assistant", tool_calls: [{
+      id: "call_1",
+      type: "function",
+      function: { name: "get_inventory_status", arguments: "{}" },
+    }] },
+    {
+      role: "tool",
+      tool_call_id: "call_1",
+      name: "get_sales_summary",
+      content: "{}",
+    },
+  ];
+
+  await assert.rejects(() =>
+    sendGeminiRequest(
+      { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" },
+      { messages },
+      fakeFetch,
+    ),
+    (error: unknown) =>
+      error instanceof Error && error.message === "GEMINI_INVALID_TOOL_HISTORY",
+  );
+  assert.equal(called, false);
+});

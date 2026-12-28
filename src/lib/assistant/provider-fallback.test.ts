@@ -145,6 +145,7 @@ test("a tool-follow-up Groq 429 can use Gemini with normalized tool history", as
   assert.deepEqual(outgoingMessages[3], {
     role: "tool",
     tool_call_id: "gemini_tool_call_1",
+    name: "get_inventory_status",
     content: JSON.stringify({ summary: "ملخص مخزون", facts: [] }),
   });
 });
