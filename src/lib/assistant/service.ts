@@ -22,6 +22,7 @@ import {
   MAX_ASSISTANT_TOOL_CALLS,
 } from "./tool-budget";
 import { ASSISTANT_SYSTEM_PROMPT } from "./prompt";
+import { selectRecentAssistantMessages } from "./conversation-context";
 import { ZodError } from "zod";
 import type {
   AssistantFilters,
@@ -108,6 +109,7 @@ export async function runAssistant(
     throw new Error("INVALID_ASSISTANT_CONVERSATION");
   }
   assertSafeConversation(messages);
+  const providerMessages = selectRecentAssistantMessages(messages);
 
   const limits = getAssistantLimits();
   const maxToolCalls = Math.min(limits.maxToolCalls, MAX_ASSISTANT_TOOL_CALLS);
@@ -129,7 +131,7 @@ export async function runAssistant(
   let researchPerformed = false;
   let sources: AssistantSource[] = [];
   const warnings: string[] = [];
-  const currentQuestion = messages[messages.length - 1].content;
+  const currentQuestion = providerMessages[providerMessages.length - 1].content;
 
   if (requiresResearch(currentQuestion)) {
     const researchQuery = prepareResearchQuery(currentQuestion);
@@ -155,7 +157,7 @@ export async function runAssistant(
     }
   }
 
-  const modelMessages = buildModelMessages(messages, researchContext);
+  const modelMessages = buildModelMessages(providerMessages, researchContext);
   const toolDefinitions = getAssistantToolDefinitions();
   const allFacts: AssistantFact[] = [];
   const tables: AssistantTable[] = [];

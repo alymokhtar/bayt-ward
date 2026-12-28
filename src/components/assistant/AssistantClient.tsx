@@ -205,6 +205,9 @@ export function AssistantClient() {
       });
       const result = await response.json() as {
         error?: string;
+        code?: "rate_limit" | "quota_exceeded";
+        classificationAvailable?: boolean;
+        retryAfterSeconds?: number;
         answer?: string;
         facts?: AssistantFact[];
         tables?: AssistantTable[];
@@ -218,7 +221,20 @@ export function AssistantClient() {
         if (response.status === 422) {
           setMessages((current) => current.slice(0, -1));
         }
-        setError(result.error || "تعذر إرسال السؤال.");
+        if (response.status === 429 && result.classificationAvailable === false) {
+          setError(result.error || "أعاد Groq خطأ حدّ الاستخدام؛ تحقق من Groq Console.");
+        } else if (response.status === 429 && result.code === "quota_exceeded") {
+          const retryMessage = Number.isFinite(result.retryAfterSeconds)
+            ? ` يمكن إعادة المحاولة بعد ${result.retryAfterSeconds} ثانية.`
+            : "";
+          setError(`نفدت حصة Groq اليومية أو المؤقتة المتاحة حاليًا.${retryMessage} تحقق من Groq Console لمعرفة موعد تجددها.`);
+        } else if (response.status === 429 && result.code === "rate_limit") {
+          setError(Number.isFinite(result.retryAfterSeconds)
+            ? `تجاوز المساعد حد الطلبات المؤقت؛ انتظر ${result.retryAfterSeconds} ثانية ثم أعد المحاولة.`
+            : "تجاوز المساعد حد الطلبات المؤقت؛ انتظر قليلًا ثم أعد المحاولة.");
+        } else {
+          setError(result.error || "تعذر إرسال السؤال.");
+        }
         return;
       }
 

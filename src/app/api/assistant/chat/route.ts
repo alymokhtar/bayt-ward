@@ -3,6 +3,7 @@ import { getAssistantConfig, isAssistantEnabled } from "@/lib/assistant/config";
 import { AssistantPrivacyError, assertSafeConversation } from "@/lib/assistant/privacy";
 import { AssistantRateLimitError, withAssistantLocalLimit } from "@/lib/assistant/rate-limit";
 import { runAssistant } from "@/lib/assistant/service";
+import { GroqRateLimitError } from "@/lib/assistant/groq-provider";
 import type { AssistantFilters, AssistantMessage } from "@/lib/assistant/types";
 import { isValidDateKey } from "@/lib/business-day";
 import { z } from "zod";
@@ -124,13 +125,25 @@ function getErrorResponse(error: unknown) {
     return jsonResponse({ error: "نطاق التاريخ غير صالح أو أطول من المسموح." }, 400);
   }
   if (message === "GROQ_RATE_LIMITED") {
-    const retryAfter = error && typeof error === "object" && "retryAfter" in error
-      ? String(error.retryAfter ?? "")
-      : "";
+    const rateLimitError = error instanceof GroqRateLimitError ? error : null;
+    const category = rateLimitError?.category ?? "rate_limit";
+    const retryAfterSeconds = rateLimitError?.retryAfterSeconds ?? null;
+    const message = rateLimitError && !rateLimitError.classificationAvailable
+      ? "أعاد Groq خطأ حدّ الاستخدام، لكن تعذر تحديد ما إذا كان حدًا مؤقتًا أم نفاد حصة. تحقق من Groq Console."
+      : category === "quota_exceeded"
+      ? "نفدت حصة Groq المتاحة حاليًا. تحقق من الحصة ووقت تجددها في Groq Console."
+      : retryAfterSeconds !== null
+        ? `وصل Groq إلى حد الطلبات المؤقت؛ حاول مجددًا بعد ${retryAfterSeconds} ثانية.`
+        : "وصل Groq إلى حد الطلبات المؤقت؛ حاول مجددًا بعد قليل.";
     return jsonResponse(
-      { error: "وصل مزود الذكاء الاصطناعي إلى حد الاستخدام؛ حاول لاحقًا." },
+      {
+        error: message,
+        code: category,
+        classificationAvailable: rateLimitError?.classificationAvailable ?? false,
+        ...(retryAfterSeconds !== null ? { retryAfterSeconds } : {}),
+      },
       429,
-      retryAfter ? { "Retry-After": retryAfter } : {},
+      retryAfterSeconds !== null ? { "Retry-After": String(retryAfterSeconds) } : {},
     );
   }
   if (

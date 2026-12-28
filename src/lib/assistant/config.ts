@@ -33,7 +33,7 @@ export function getAssistantLimits() {
     10,
   );
   const maxCompletionTokens = Number.parseInt(
-    process.env.ASSISTANT_MAX_COMPLETION_TOKENS ?? "4096",
+    process.env.ASSISTANT_MAX_COMPLETION_TOKENS ?? "2048",
     10,
   );
   const timeoutMs = Number.parseInt(
@@ -47,7 +47,7 @@ export function getAssistantLimits() {
       : 8,
     maxCompletionTokens: Number.isFinite(maxCompletionTokens)
       ? Math.min(Math.max(maxCompletionTokens, 512), 8192)
-      : 4096,
+      : 2048,
     timeoutMs: Number.isFinite(timeoutMs)
       ? Math.min(Math.max(timeoutMs, 10000), 90000)
       : 45000,

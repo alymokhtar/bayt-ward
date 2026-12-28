@@ -51,14 +51,134 @@ test("a sensitive value is rejected before the mocked provider fetch runs", asyn
   assert.equal(called, false);
 });
 
-test("a provider 429 is surfaced without retrying", async () => {
+test("a temporary provider rate limit retries once when Retry-After is short", async () => {
   let fetchCount = 0;
   const fakeFetch: typeof fetch = async () => {
     fetchCount += 1;
-    return new Response(null, {
-      status: 429,
-      headers: { "Retry-After": "30" },
-    });
+    if (fetchCount === 2) {
+      return Response.json(
+        { choices: [{ message: { content: "تم التحليل." }, finish_reason: "stop" }] },
+      );
+    }
+    return Response.json(
+      { error: { message: "Rate limit reached for requests per minute", type: "requests" } },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": "1",
+          "x-ratelimit-remaining-tokens": "0",
+        },
+      },
+    );
+  };
+
+  const result = await sendGroqRequest(
+    { apiKey: "test-key", model: "openai/gpt-oss-20b" },
+    { messages: [{ role: "user", content: "حلل اتجاه المبيعات" }] },
+    fakeFetch,
+  );
+  assert.equal(result.content, "تم التحليل.");
+  assert.equal(fetchCount, 2);
+});
+
+test("quota exhaustion is classified and never retried, even with a short Retry-After", async () => {
+  let fetchCount = 0;
+  const fakeFetch: typeof fetch = async () => {
+    fetchCount += 1;
+    return Response.json(
+      { error: { message: "Daily token quota exceeded", type: "tokens", code: "quota_exceeded" } },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": "1",
+          "x-ratelimit-reset-tokens": "24h",
+        },
+      },
+    );
+  };
+
+  await assert.rejects(
+    () => sendGroqRequest(
+      { apiKey: "test-key", model: "openai/gpt-oss-20b" },
+      { messages: [{ role: "user", content: "حلل اتجاه المبيعات" }] },
+      fakeFetch,
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, "GROQ_RATE_LIMITED");
+      assert.equal("category" in error && error.category, "quota_exceeded");
+      assert.equal("retryAfterSeconds" in error && error.retryAfterSeconds, 1);
+      assert.equal(
+        "rateLimitHeaders" in error &&
+          (error.rateLimitHeaders as Record<string, string>)["x-ratelimit-reset-tokens"],
+        "24h",
+      );
+      return true;
+    },
+  );
+  assert.equal(fetchCount, 1);
+});
+
+test("a temporary rate limit with a long Retry-After is not retried", async () => {
+  let fetchCount = 0;
+  const fakeFetch: typeof fetch = async () => {
+    fetchCount += 1;
+    return Response.json(
+      { error: { message: "Rate limit reached for requests per minute", type: "requests" } },
+      { status: 429, headers: { "Retry-After": "30" } },
+    );
+  };
+
+  await assert.rejects(
+    () => sendGroqRequest(
+      { apiKey: "test-key", model: "openai/gpt-oss-20b" },
+      { messages: [{ role: "user", content: "حلل اتجاه المبيعات" }] },
+      fakeFetch,
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal("category" in error && error.category, "rate_limit");
+      assert.equal("retryAfterSeconds" in error && error.retryAfterSeconds, 30);
+      return true;
+    },
+  );
+  assert.equal(fetchCount, 1);
+});
+
+test("a rate limit without Retry-After is not retried", async () => {
+  let fetchCount = 0;
+  const fakeFetch: typeof fetch = async () => {
+    fetchCount += 1;
+    return Response.json(
+      { error: { message: "Rate limit reached for tokens per minute", type: "tokens" } },
+      { status: 429 },
+    );
+  };
+
+  await assert.rejects(
+    () => sendGroqRequest(
+      { apiKey: "test-key", model: "openai/gpt-oss-20b" },
+      { messages: [{ role: "user", content: "حلل اتجاه المبيعات" }] },
+      fakeFetch,
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal("category" in error && error.category, "rate_limit");
+      assert.equal("retryAfterSeconds" in error && error.retryAfterSeconds, null);
+      return true;
+    },
+  );
+  assert.equal(fetchCount, 1);
+});
+
+test("the single retry is not followed by another retry", async () => {
+  let fetchCount = 0;
+  const fakeFetch: typeof fetch = async () => {
+    fetchCount += 1;
+    return Response.json(
+      { error: { message: "Rate limit reached for requests per minute" } },
+      { status: 429, headers: { "Retry-After": "0" } },
+    );
   };
 
   await assert.rejects(
@@ -69,7 +189,7 @@ test("a provider 429 is surfaced without retrying", async () => {
     ),
     { message: "GROQ_RATE_LIMITED" },
   );
-  assert.equal(fetchCount, 1);
+  assert.equal(fetchCount, 2);
 });
 
 test("provider outages are surfaced without retrying", async () => {
