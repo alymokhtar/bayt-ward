@@ -10,6 +10,73 @@ const GEMINI_CHAT_URL =
   "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GEMINI_MAX_OUTPUT_TOKENS = 2048;
 
+export class GeminiProviderError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number | null,
+  ) {
+    super(code);
+    this.name = "GeminiProviderError";
+  }
+}
+
+function normalizeToolMessages(
+  messages: AssistantProviderRequest["messages"],
+): AssistantProviderRequest["messages"] {
+  const toolIds = new Map<string, string>();
+  let nextToolId = 0;
+
+  const normalized = messages.map((message) => {
+    if (message.role === "assistant" && Array.isArray(message.tool_calls)) {
+      const toolCalls = message.tool_calls.map((rawCall) => {
+        if (!rawCall || typeof rawCall !== "object") {
+          throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
+        }
+        const call = rawCall as Record<string, unknown>;
+        if (typeof call.id !== "string" || toolIds.has(call.id)) {
+          throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
+        }
+        const normalizedId = `gemini_tool_call_${++nextToolId}`;
+        toolIds.set(call.id, normalizedId);
+        return { ...call, id: normalizedId };
+      });
+      return {
+        ...message,
+        content: typeof message.content === "string" && message.content
+          ? message.content
+          : null,
+        tool_calls: toolCalls,
+      };
+    }
+
+    if (message.role === "tool") {
+      if (
+        typeof message.tool_call_id !== "string" ||
+        typeof message.content !== "string"
+      ) {
+        throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
+      }
+      const toolCallId = toolIds.get(message.tool_call_id);
+      if (!toolCallId) {
+        throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
+      }
+      toolIds.delete(message.tool_call_id);
+      return {
+        role: "tool",
+        tool_call_id: toolCallId,
+        content: message.content,
+      };
+    }
+
+    return message;
+  });
+
+  if (toolIds.size > 0) {
+    throw new GeminiProviderError("GEMINI_INVALID_TOOL_HISTORY", null);
+  }
+  return normalized;
+}
+
 export async function sendGeminiRequest(
   config: GeminiConfig,
   options: AssistantProviderRequest,
@@ -17,7 +84,7 @@ export async function sendGeminiRequest(
 ): Promise<AssistantProviderCompletion> {
   const requestBody: Record<string, unknown> = {
     model: config.model,
-    messages: options.messages,
+    messages: normalizeToolMessages(options.messages),
     max_tokens: GEMINI_MAX_OUTPUT_TOKENS,
     temperature: 0.3,
     stream: false,
@@ -51,19 +118,26 @@ export async function sendGeminiRequest(
     });
 
     if (!response.ok) {
-      throw new Error(
+      throw new GeminiProviderError(
         response.status === 429
           ? "GEMINI_RATE_LIMITED"
           : response.status >= 500
             ? "GEMINI_UNAVAILABLE"
             : "GEMINI_REQUEST_REJECTED",
+        response.status,
       );
     }
 
     return parseAssistantProviderCompletion(await response.json());
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("GEMINI_TIMEOUT");
+      throw new GeminiProviderError("GEMINI_TIMEOUT", null);
+    }
+    if (error instanceof SyntaxError) {
+      throw new GeminiProviderError("GEMINI_INVALID_RESPONSE", null);
+    }
+    if (error instanceof TypeError) {
+      throw new GeminiProviderError("GEMINI_UNAVAILABLE", null);
     }
     throw error;
   } finally {

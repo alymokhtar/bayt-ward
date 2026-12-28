@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GroqRateLimitError } from "./groq-provider";
+import { sendGeminiRequest, GeminiProviderError } from "./gemini-provider";
 import { requestWithGeminiFallback } from "./provider-fallback";
 
 function rateLimitError(category: "rate_limit" | "quota_exceeded" = "rate_limit") {
@@ -22,6 +23,7 @@ test("Groq rate limits fall back to Gemini and return its provider marker", asyn
       geminiCalled = true;
       return "Gemini response";
     },
+    "initial",
   );
 
   assert.equal(geminiCalled, true);
@@ -36,6 +38,7 @@ test("Groq quota exhaustion also falls back to Gemini", async () => {
   const result = await requestWithGeminiFallback(
     async () => { throw rateLimitError("quota_exceeded"); },
     async () => "Gemini response",
+    "initial",
   );
   assert.equal(result.provider, "gemini");
   assert.equal(result.completion, "Gemini response");
@@ -49,6 +52,7 @@ test("Gemini fallback is skipped when unconfigured or when Groq succeeds", async
     () => requestWithGeminiFallback(
       async () => { throw originalError; },
       null,
+      "initial",
     ),
     (error: unknown) => error === originalError,
   );
@@ -59,6 +63,7 @@ test("Gemini fallback is skipped when unconfigured or when Groq succeeds", async
       geminiCalled = true;
       return "unexpected Gemini response";
     },
+    "initial",
   );
 
   assert.equal(result.provider, "groq");
@@ -72,7 +77,100 @@ test("if Gemini fails after a Groq 429, the original Groq 429 remains reportable
     () => requestWithGeminiFallback(
       async () => { throw originalError; },
       async () => { throw new Error("GEMINI_UNAVAILABLE"); },
+      "initial",
     ),
     (error: unknown) => error === originalError,
   );
+});
+
+test("a tool-follow-up Groq 429 can use Gemini with normalized tool history", async () => {
+  const tool = {
+    type: "function" as const,
+    function: {
+      name: "get_inventory_status",
+      description: "Read inventory status.",
+      parameters: { type: "object", properties: {} },
+    },
+  };
+  const messages: Array<Record<string, unknown>> = [
+    { role: "system", content: "Use approved tools only." },
+    { role: "user", content: "ما المنتجات الأقل من حد إعادة الطلب؟" },
+    {
+      role: "assistant",
+      tool_calls: [{
+        id: "call_groq_inventory_1",
+        type: "function",
+        function: { name: "get_inventory_status", arguments: "{}" },
+      }],
+    },
+    {
+      role: "tool",
+      tool_call_id: "call_groq_inventory_1",
+      name: "get_inventory_status",
+      content: JSON.stringify({ summary: "ملخص مخزون", facts: [] }),
+    },
+  ];
+  let outgoingBody: Record<string, unknown> | undefined;
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    outgoingBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({
+      choices: [{ message: { content: "هذه نتائج المخزون." }, finish_reason: "stop" }],
+    });
+  };
+  const groqError = rateLimitError();
+
+  const result = await requestWithGeminiFallback(
+    async () => {
+      assert.ok(messages.some((message) => message.role === "tool"));
+      throw groqError;
+    },
+    () => sendGeminiRequest(
+      { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" },
+      { messages, tools: [tool] },
+      fakeFetch,
+    ),
+    "tools",
+  );
+
+  assert.equal(result.provider, "gemini");
+  assert.equal(result.completion.content, "هذه نتائج المخزون.");
+  assert.equal(result.completion.toolCalls.length, 0);
+  const outgoingMessages = outgoingBody?.messages as Array<Record<string, unknown>>;
+  assert.equal(outgoingMessages[2].content, null);
+  assert.deepEqual(outgoingMessages[2].tool_calls, [{
+    id: "gemini_tool_call_1",
+    type: "function",
+    function: { name: "get_inventory_status", arguments: "{}" },
+  }]);
+  assert.deepEqual(outgoingMessages[3], {
+    role: "tool",
+    tool_call_id: "gemini_tool_call_1",
+    content: JSON.stringify({ summary: "ملخص مخزون", facts: [] }),
+  });
+});
+
+test("a Gemini fallback failure logs only its code, status, and request phase", async () => {
+  const logged: unknown[][] = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => {
+    logged.push(args);
+  };
+  const groqError = rateLimitError();
+  try {
+    await assert.rejects(
+      () => requestWithGeminiFallback(
+        async () => { throw groqError; },
+        async () => { throw new GeminiProviderError("GEMINI_REQUEST_REJECTED", 400); },
+        "tools",
+      ),
+      (error: unknown) => error === groqError,
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.deepEqual(logged, [[
+    "Assistant Gemini fallback failed",
+    { code: "GEMINI_REQUEST_REJECTED", status: 400, phase: "tools" },
+  ]]);
 });

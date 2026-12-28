@@ -15,7 +15,12 @@ import {
 } from "./privacy";
 import { callGroq, type GroqRateLimitError } from "./groq-provider";
 import { sendGeminiRequest } from "./gemini-provider";
-import { requestWithGeminiFallback, type AssistantProvider } from "./provider-fallback";
+import {
+  requestWithGeminiFallback,
+  runGeminiFallback,
+  type AssistantProvider,
+  type AssistantProviderPhase,
+} from "./provider-fallback";
 import type {
   AssistantFunctionCall,
   AssistantProviderRequest,
@@ -182,24 +187,28 @@ export async function runAssistant(
 
   let selectedProvider: AssistantProvider = "groq";
   let groqRateLimitError: GroqRateLimitError | null = null;
-  const callModelWithinBudget = async (options: AssistantProviderRequest) => {
+  const callModelWithinBudget = async (
+    options: AssistantProviderRequest,
+    phase: AssistantProviderPhase,
+  ) => {
     const requestOptions = { ...options, timeoutMs: getRequestTimeout() };
     if (selectedProvider === "gemini") {
       if (!geminiConfig) {
         if (groqRateLimitError) throw groqRateLimitError;
         throw new Error("GEMINI_NOT_CONFIGURED");
       }
-      try {
-        return await sendGeminiRequest(geminiConfig, requestOptions);
-      } catch (error) {
-        if (groqRateLimitError) throw groqRateLimitError;
-        throw error;
-      }
+      if (!groqRateLimitError) throw new Error("GEMINI_FALLBACK_STATE_INVALID");
+      return runGeminiFallback(
+        () => sendGeminiRequest(geminiConfig, requestOptions),
+        groqRateLimitError,
+        phase,
+      );
     }
 
     const routed = await requestWithGeminiFallback(
       () => callGroq(requestOptions),
       geminiConfig ? () => sendGeminiRequest(geminiConfig, requestOptions) : null,
+      phase,
     );
     selectedProvider = routed.provider;
     if (routed.provider === "gemini") {
@@ -224,7 +233,7 @@ export async function runAssistant(
     const completion = await callModelWithinBudget({
       messages: modelMessages,
       tools: toolDefinitions,
-    });
+    }, totalToolCalls > 0 ? "tools" : "initial");
 
     if (completion.sources.length) {
       sources = [...new Map(
@@ -248,6 +257,7 @@ export async function runAssistant(
     const allowedCallIds = new Set(calls.map((toolCall) => toolCall.id));
     modelMessages.push({
       role: "assistant",
+      content: completion.content || null,
       tool_calls: completion.toolCalls.map((toolCall) => ({
         id: toolCall.id,
         type: "function",
