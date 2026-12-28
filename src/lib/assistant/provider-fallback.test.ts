@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GroqRateLimitError } from "./groq-provider";
-import { sendGeminiRequest, GeminiProviderError } from "./gemini-provider";
+import { sendGeminiRequest } from "./gemini-provider";
 import { requestWithGeminiFallback } from "./provider-fallback";
 
 function rateLimitError(category: "rate_limit" | "quota_exceeded" = "rate_limit") {
@@ -150,18 +150,30 @@ test("a tool-follow-up Groq 429 can use Gemini with normalized tool history", as
   });
 });
 
-test("a Gemini fallback failure logs only its code, status, and request phase", async () => {
+test("a Gemini fallback logs only its symbolic reason, status, and request phase", async () => {
   const logged: unknown[][] = [];
   const originalConsoleError = console.error;
   console.error = (...args) => {
     logged.push(args);
   };
   const groqError = rateLimitError();
+  const sensitiveMarker = "PRIVATE_PROMPT_OR_API_KEY";
+  const fakeFetch: typeof fetch = async () =>
+    Response.json({
+      error: {
+        status: "INVALID_ARGUMENT",
+        message: sensitiveMarker,
+      },
+    }, { status: 400 });
   try {
     await assert.rejects(
       () => requestWithGeminiFallback(
         async () => { throw groqError; },
-        async () => { throw new GeminiProviderError("GEMINI_REQUEST_REJECTED", 400); },
+        () => sendGeminiRequest(
+          { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" },
+          { messages: [{ role: "user", content: "سؤال اختباري" }] },
+          fakeFetch,
+        ),
         "tools",
       ),
       (error: unknown) => error === groqError,
@@ -172,6 +184,7 @@ test("a Gemini fallback failure logs only its code, status, and request phase", 
 
   assert.deepEqual(logged, [[
     "Assistant Gemini fallback failed",
-    { code: "GEMINI_REQUEST_REJECTED", status: 400, phase: "tools" },
+    { reason: "invalid_argument", status: 400, phase: "tools" },
   ]]);
+  assert.equal(JSON.stringify(logged).includes(sensitiveMarker), false);
 });

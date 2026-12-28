@@ -10,10 +10,48 @@ const GEMINI_CHAT_URL =
   "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GEMINI_MAX_OUTPUT_TOKENS = 2048;
 
+export type GeminiFailureReason =
+  | "invalid_argument"
+  | "schema_error"
+  | "tool_call_mismatch"
+  | "unknown";
+
+const GEMINI_FAILURE_REASONS = new Map<string, GeminiFailureReason>([
+  ["INVALID_ARGUMENT", "invalid_argument"],
+  ["SCHEMA_ERROR", "schema_error"],
+  ["INVALID_SCHEMA", "schema_error"],
+  ["TOOL_CALL_MISMATCH", "tool_call_mismatch"],
+  ["FUNCTION_CALL_MISMATCH", "tool_call_mismatch"],
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function getGeminiFailureReason(payload: unknown): GeminiFailureReason {
+  if (!isRecord(payload) || !isRecord(payload.error)) return "unknown";
+
+  const error = payload.error;
+  const candidates: unknown[] = [error.reason, error.status];
+  if (Array.isArray(error.details)) {
+    for (const detail of error.details) {
+      if (isRecord(detail)) candidates.push(detail.reason);
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const reason = GEMINI_FAILURE_REASONS.get(candidate.toUpperCase());
+    if (reason) return reason;
+  }
+  return "unknown";
+}
+
 export class GeminiProviderError extends Error {
   constructor(
     readonly code: string,
     readonly status: number | null,
+    readonly reason: GeminiFailureReason = "unknown",
   ) {
     super(code);
     this.name = "GeminiProviderError";
@@ -141,6 +179,11 @@ export async function sendGeminiRequest(
     });
 
     if (!response.ok) {
+      const reason = response.status >= 400 && response.status < 500
+        ? await response.json()
+          .then(getGeminiFailureReason)
+          .catch((): GeminiFailureReason => "unknown")
+        : "unknown";
       throw new GeminiProviderError(
         response.status === 429
           ? "GEMINI_RATE_LIMITED"
@@ -148,6 +191,7 @@ export async function sendGeminiRequest(
             ? "GEMINI_UNAVAILABLE"
             : "GEMINI_REQUEST_REJECTED",
         response.status,
+        reason,
       );
     }
 

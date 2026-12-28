@@ -40,14 +40,10 @@ export async function runGeminiFallback<T>(
   try {
     return await geminiRequest();
   } catch (error) {
-    const code = error instanceof GeminiProviderError
-      ? error.code
-      : error instanceof Error && /^[A-Z0-9_]{1,80}$/.test(error.message)
-        ? error.message
-        : "GEMINI_FALLBACK_FAILED";
     const status = error instanceof GeminiProviderError ? error.status : null;
+    const reason = error instanceof GeminiProviderError ? error.reason : "unknown";
     console.error("Assistant Gemini fallback failed", {
-      code,
+      reason,
       status,
       phase,
     });

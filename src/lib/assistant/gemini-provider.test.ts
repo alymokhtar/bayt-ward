@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sendGeminiRequest } from "./gemini-provider";
+import { GeminiProviderError, sendGeminiRequest } from "./gemini-provider";
 
 test("Gemini uses the shared safe conversation and output limit", async () => {
   let outgoingUrl = "";
@@ -117,4 +117,44 @@ test("Gemini rejects tool responses that do not match the declared function", as
       error instanceof Error && error.message === "GEMINI_INVALID_TOOL_HISTORY",
   );
   assert.equal(called, false);
+});
+
+test("Gemini maps only allowlisted structured error fields to symbolic reasons", async () => {
+  const cases = [
+    {
+      body: { error: { status: "INVALID_ARGUMENT", message: "Do not log this text." } },
+      expected: "invalid_argument",
+    },
+    {
+      body: { error: { details: [{ reason: "SCHEMA_ERROR" }] } },
+      expected: "schema_error",
+    },
+    {
+      body: { error: { reason: "TOOL_CALL_MISMATCH" } },
+      expected: "tool_call_mismatch",
+    },
+    {
+      body: { error: { status: "BAD_REQUEST", message: "SCHEMA_ERROR" } },
+      expected: "unknown",
+    },
+  ] as const;
+
+  for (const { body, expected } of cases) {
+    const fakeFetch: typeof fetch = async () =>
+      Response.json(body, { status: 400 });
+
+    await assert.rejects(
+      () => sendGeminiRequest(
+        { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" },
+        { messages: [{ role: "user", content: "سؤال اختباري" }] },
+        fakeFetch,
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof GeminiProviderError);
+        assert.equal(error.reason, expected);
+        assert.equal(error.status, 400);
+        return true;
+      },
+    );
+  }
 });
