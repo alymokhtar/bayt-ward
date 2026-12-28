@@ -10,9 +10,9 @@ import {
   assertSafeProviderPayload,
   cleanAnswer,
   prepareResearchQuery,
-  requiresResearch,
   AssistantPrivacyError,
 } from "./privacy";
+import { explicitlyRequestsWebSearch } from "./research-intent";
 import { callGroq, type GroqFunctionCall } from "./groq-provider";
 import { executeAssistantTool, getAssistantToolDefinitions } from "./tools";
 import { projectToolResultForProvider } from "./provider-payload";
@@ -133,7 +133,7 @@ export async function runAssistant(
   const warnings: string[] = [];
   const currentQuestion = providerMessages[providerMessages.length - 1].content;
 
-  if (requiresResearch(currentQuestion)) {
+  if (explicitlyRequestsWebSearch(currentQuestion)) {
     const researchQuery = prepareResearchQuery(currentQuestion);
     if (!researchQuery) {
       warnings.push("لم يُجرَ بحث خارجي؛ صياغة السؤال قد تتضمن معلومات داخلية أو شخصية.");

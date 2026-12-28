@@ -32,6 +32,26 @@ test("the final Groq request body is screened and browser search receives only i
   assert.equal(outgoingBody.model, "openai/gpt-oss-20b");
 });
 
+test("ordinary Groq requests do not receive a browser search tool", async () => {
+  let outgoingBody: Record<string, unknown> | undefined;
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    outgoingBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({
+      choices: [{ message: { content: "إجابة عامة." }, finish_reason: "stop" }],
+    });
+  };
+
+  await sendGroqRequest(
+    { apiKey: "test-key-not-a-secret", model: "openai/gpt-oss-20b" },
+    { messages: [{ role: "user", content: "اذكر أفكارًا تسويقية" }] },
+    fakeFetch,
+  );
+
+  assert.ok(outgoingBody);
+  assert.equal(outgoingBody.tools, undefined);
+  assert.equal(outgoingBody.tool_choice, undefined);
+});
+
 test("a sensitive value is rejected before the mocked provider fetch runs", async () => {
   let called = false;
   const fakeFetch: typeof fetch = async () => {
