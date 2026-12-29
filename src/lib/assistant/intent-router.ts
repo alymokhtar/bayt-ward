@@ -19,13 +19,21 @@ const WEB_TOPIC_PATTERN =
   /منافس(?:ين|ة|ات)?|أسعار\s+(?:السوق|المنافسين)|اتجاهات\s+(?:السوق|التسويق)|سوق\s+(?:ال|موضة|أزياء)|market\s+(?:trends|prices|competitors)/iu;
 const STORE_DATA_PATTERN =
   /مبيعات|مبيعاتنا|مبيعاتي|المخزون|حد\s+إعادة\s+الطلب|إعادة\s+الطلب|المرتجعات|مرتجعات|مقارنة\s+شهرية|مقارنة\s+الشهور|أرباح|إيرادات|مشتريات|التكاليف|الأصناف\s+الأقل|منتجات\s+أقل|مصروفات|مبيعات\s+اليوم|مبيعات\s+الشهر|sales|inventory|reorder|returns|profit|revenue|purchase/iu;
+const INVENTORY_INSIGHTS_PATTERN =
+  /حركة\s+(?:الألوان|المقاسات|المتغيرات)|الألوان\s+(?:الأسرع|الأبطأ|الراكدة)|الأصناف\s+(?:الراكدة|الأسرع\s+حركة|الأبطأ)|سرعة\s+(?:دوران|حركة)\s+(?:المخزون|الأصناف)|أيام\s+التغطية|تغطية\s+المخزون|fast[-\s]?moving|slow[-\s]?moving|stock\s+coverage/iu;
+
+export function requiresInventoryInsights(question: string): boolean {
+  return INVENTORY_INSIGHTS_PATTERN.test(
+    question.normalize("NFC").replace(/\s+/g, " ").trim(),
+  );
+}
 
 export function routeAssistantIntent(question: string): AssistantIntent {
   const normalized = question.normalize("NFC").replace(/\s+/g, " ").trim();
   if (EXPLICIT_WEB_PATTERN.test(normalized) || WEB_TOPIC_PATTERN.test(normalized)) {
     return "web_research";
   }
-  if (STORE_DATA_PATTERN.test(normalized)) {
+  if (STORE_DATA_PATTERN.test(normalized) || requiresInventoryInsights(normalized)) {
     return "store_data";
   }
   return "general";

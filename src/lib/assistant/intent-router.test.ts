@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildIntentSystemPrompt,
+  requiresInventoryInsights,
   routeAssistantIntent,
 } from "./intent-router";
 
@@ -13,6 +14,13 @@ test("routes store, web research, and general questions deterministically", () =
   assert.equal(routeAssistantIntent("ما المنافسين الرئيسيين؟"), "web_research");
   assert.equal(routeAssistantIntent("اكتب منشور إنستغرام تسويقي"), "general");
   assert.equal(routeAssistantIntent("ترجم هذه العبارة إلى الإنجليزية"), "general");
+});
+
+test("routes deep inventory questions to store data and enables inventory insights", () => {
+  const question = "ما الألوان والمقاسات الأسرع حركة والأصناف الراكدة وأيام التغطية؟";
+  assert.equal(routeAssistantIntent(question), "store_data");
+  assert.equal(requiresInventoryInsights(question), true);
+  assert.equal(requiresInventoryInsights("اكتب منشورًا تسويقيًا"), false);
 });
 
 test("mode prompts enforce internal-name privacy and web-source grounding", () => {

@@ -4,6 +4,10 @@ const INTERNAL_NAME_REPLACEMENTS: ReadonlyArray<[RegExp, string]> = [
   [/\bget_sales_summary\b/giu, "ملخص المبيعات في النظام"],
   [/\bcalculateSalesReportMetrics\b/giu, "حساب مؤشرات تقرير المبيعات"],
   [/\bprisma\/schema\.prisma\b/giu, "مخطط قاعدة البيانات الداخلي"],
+  [/\binventory-insights\.ts\b/giu, "تحليل حركة المخزون"],
+  [/\bgetInventoryVariantInsights\b/giu, "قراءة حركة المخزون"],
+  [/\bcalculateInventoryVariantInsight\b/giu, "تحليل متغير المخزون"],
+  [/\bbuildInventoryInsightsContext\b/giu, "تنظيم ملخص حركة المخزون"],
 ];
 
 export function normalizeFinalStoreText(value: string): string {

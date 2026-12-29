@@ -34,3 +34,13 @@ test("store-data output normalizes internal tool and function names", () => {
     "حساب مؤشرات تقرير المبيعات": "مخطط قاعدة البيانات الداخلي",
   });
 });
+
+test("store-data output normalizes inventory insight internal names", () => {
+  const answer = normalizeFinalStoreText(
+    "getInventoryVariantInsights وcalculateInventoryVariantInsight وinventory-insights.ts",
+  );
+  assert.doesNotMatch(answer, /getInventoryVariantInsights|calculateInventoryVariantInsight|inventory-insights\.ts/);
+  assert.match(answer, /قراءة حركة المخزون/);
+  assert.match(answer, /تحليل متغير المخزون/);
+  assert.match(answer, /تحليل حركة المخزون/);
+});
