@@ -16,6 +16,11 @@ import {
 import { callGroq, type GroqRateLimitError } from "./groq-provider";
 import { sendGeminiRequest } from "./gemini-provider";
 import {
+  buildIntentSystemPrompt,
+  routeAssistantIntent,
+  type AssistantIntent,
+} from "./intent-router";
+import {
   createToollessAdvisoryRequest,
   requestWithGeminiFallback,
   runGeminiFallback,
@@ -29,7 +34,7 @@ import type {
   AssistantProviderCompletion,
   AssistantProviderRequest,
 } from "./provider-contract";
-import { searchIfExplicitlyRequested } from "./tavily-search";
+import { searchTavily } from "./tavily-search";
 import { executeAssistantTool, getAssistantToolDefinitions } from "./tools";
 import { projectToolResultForProvider } from "./provider-payload";
 import { applyAssistantFilters } from "./tool-filters";
@@ -59,13 +64,21 @@ function buildModelMessages(
   messages: AssistantMessage[],
   researchContext: string | null,
   researchUnavailable: boolean,
+  intent: AssistantIntent,
 ): Array<Record<string, unknown>> {
+  const basePrompt = intent === "general"
+    ? buildIntentSystemPrompt(intent)
+    : intent === "web_research"
+      ? buildIntentSystemPrompt(intent)
+      : `${ASSISTANT_SYSTEM_PROMPT}\n${buildIntentSystemPrompt(intent)}`;
   const modelMessages: Array<Record<string, unknown>> = [
     {
       role: "system",
-      content: researchUnavailable
-        ? `${ASSISTANT_SYSTEM_PROMPT}\nلم يُتح بحث ويب موثوق لهذا السؤال. لا تدّعِ أنك بحثت ولا تعرض معلومات حديثة أو مصادر على أنها نتائج بحث.`
-        : ASSISTANT_SYSTEM_PROMPT,
+      content: intent === "web_research"
+        ? researchUnavailable
+          ? `${basePrompt}\nلم تتوفر نتائج ويب موثوقة لهذه الجولة؛ لا تدّعِ أنك بحثت ولا تعرض روابط أو حقائق حديثة على أنها نتائج بحث.`
+          : `${basePrompt}\nاستخدم نتائج البحث المرفقة فقط، ولا تدّعِ توفر الإنترنت إذا لم توجد روابط.`
+        : basePrompt,
     },
     ...messages.map((message) => ({
       role: message.role,
@@ -159,6 +172,9 @@ export async function runAssistant(
   }
   assertSafeConversation(messages);
   const providerMessages = selectRecentAssistantMessages(messages);
+  const intent = routeAssistantIntent(
+    providerMessages[providerMessages.length - 1]?.content ?? "",
+  );
 
   const limits = getAssistantLimits();
   const geminiConfig = getGeminiConfig();
@@ -204,43 +220,37 @@ export async function runAssistant(
   const warnings: string[] = [];
   const currentQuestion = providerMessages[providerMessages.length - 1].content;
 
-  try {
-    const researchAttempt = await searchIfExplicitlyRequested(
-      currentQuestion,
-      getTavilyConfig(),
-      {
-        timeoutMs: Math.min(
-          10_000,
-          Math.max(1, MAX_ASSISTANT_DURATION_MS - (Date.now() - startedAt)),
-        ),
-      },
-    );
-    if (researchAttempt.status === "disabled") {
+  if (intent === "web_research") {
+    const tavilyConfig = getTavilyConfig();
+    if (!tavilyConfig) {
       researchUnavailable = true;
       warnings.push("البحث الخارجي غير مفعّل؛ لم يتم إرسال السؤال إلى خدمة بحث.");
-    } else if (researchAttempt.status === "rejected") {
-      researchUnavailable = true;
-      warnings.push("لم يُجرَ بحث خارجي؛ صياغة السؤال قد تتضمن معلومات داخلية أو شخصية.");
-    } else if (researchAttempt.status === "completed") {
-      researchPerformed = true;
-      sources = researchAttempt.result.sources;
-      researchContext = researchAttempt.result.context
-        ? safeResearchContext(researchAttempt.result.context)
-        : null;
-      if (!researchContext) {
+    } else {
+      try {
+        const researchAttempt = await searchTavily(
+          tavilyConfig,
+          currentQuestion,
+          {
+            timeoutMs: Math.min(
+              10_000,
+              Math.max(1, MAX_ASSISTANT_DURATION_MS - (Date.now() - startedAt)),
+            ),
+          },
+        );
+        researchPerformed = true;
+        sources = researchAttempt.sources;
+        researchContext = researchAttempt.context
+          ? safeResearchContext(researchAttempt.context)
+          : null;
+        if (!researchContext) {
+          researchUnavailable = true;
+          warnings.push("لم يُرجع البحث الخارجي نتائج مختصرة قابلة للاستخدام.");
+        }
+      } catch {
         researchUnavailable = true;
-        warnings.push("لم يُرجع البحث الخارجي نتائج مختصرة قابلة للاستخدام.");
+        warnings.push("تعذر إكمال البحث الخارجي؛ لن تُعرض روابط أو ادعاءات حديثة غير موثقة.");
       }
     }
-  } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      !["TAVILY_TIMEOUT", "TAVILY_UNAVAILABLE", "TAVILY_INVALID_RESPONSE"].includes(error.message)
-    ) {
-      throw error;
-    }
-    researchUnavailable = true;
-    warnings.push("تعذر إكمال البحث الخارجي؛ سيجيب المساعد دون الادعاء بالبحث.");
   }
 
   let selectedProvider: AssistantProvider = "groq";
@@ -289,12 +299,22 @@ export async function runAssistant(
     providerMessages,
     researchContext,
     researchUnavailable,
+    intent,
   );
-  const toolDefinitions = getAssistantToolDefinitions();
+  const toolDefinitions = intent === "store_data"
+    ? getAssistantToolDefinitions()
+    : [];
   const seenCalls = new Set<string>();
   let totalToolCalls = 0;
   let finalAnswer = "";
-  for (let round = 0; round < MAX_ROUNDS; round += 1) {
+  if (intent !== "store_data") {
+    const completion = await callModelWithinBudget({
+      messages: modelMessages,
+    }, "initial");
+    finalAnswer = completion.content;
+  }
+  if (intent === "store_data") {
+    for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const completion = await callModelWithinBudget({
       messages: modelMessages,
       tools: toolDefinitions,
@@ -438,6 +458,7 @@ export async function runAssistant(
         content: "تم بلوغ حد أدوات الجلسة. أجب الآن اعتمادًا على النتائج المتاحة، واذكر بوضوح أي نقص.",
       });
     }
+  }
   }
 
   if (!finalAnswer) {
