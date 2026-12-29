@@ -8,6 +8,10 @@ const INTERNAL_NAME_REPLACEMENTS: ReadonlyArray<[RegExp, string]> = [
   [/\bgetInventoryVariantInsights\b/giu, "قراءة حركة المخزون"],
   [/\bcalculateInventoryVariantInsight\b/giu, "تحليل متغير المخزون"],
   [/\bbuildInventoryInsightsContext\b/giu, "تنظيم ملخص حركة المخزون"],
+  [/بطيء_أو_راكدة/gu, "بطيء أو راكد"],
+  [/قارب_على_النفاد/gu, "قارب على النفاد"],
+  [/سريع_الحركة/gu, "سريع الحركة"],
+  [/غير_متاح/gu, "غير متاح"],
 ];
 
 export function normalizeFinalStoreText(value: string): string {

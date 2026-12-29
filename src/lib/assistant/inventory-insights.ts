@@ -23,6 +23,8 @@ export interface InventoryVariantInsight extends InventoryVariantInsightInput {
   classification: InventoryMovementClass;
 }
 
+export const INVENTORY_INSIGHT_DISPLAY_LIMIT = 10;
+
 export const INVENTORY_INSIGHT_CLASSES: Record<
   InventoryMovementClass,
   { label: string; description: string }
@@ -139,8 +141,31 @@ export async function getInventoryVariantInsights(
 export function buildInventoryInsightsContext(
   insights: InventoryVariantInsight[],
 ): string {
-  const rows = insights
-    .slice(0, 40)
+  const totalVariants = insights.length;
+  const nearReorder = [...insights]
+    .filter((insight) => insight.classification === "near_reorder")
+    .sort((left, right) => left.stockQuantity - right.stockQuantity)
+    .slice(0, INVENTORY_INSIGHT_DISPLAY_LIMIT);
+  const slowOrStagnant = [...insights]
+    .filter((insight) => insight.classification === "slow")
+    .sort((left, right) =>
+      right.stockQuantity - left.stockQuantity ||
+      left.soldQuantity - right.soldQuantity,
+    )
+    .slice(0, INVENTORY_INSIGHT_DISPLAY_LIMIT);
+  const displayed = [...nearReorder, ...slowOrStagnant]
+    .filter((insight, index, all) =>
+      all.findIndex((item) => item.variantId === insight.variantId) === index,
+    )
+    .sort((left, right) => {
+      if (left.classification === "near_reorder" && right.classification !== "near_reorder") return -1;
+      if (right.classification === "near_reorder" && left.classification !== "near_reorder") return 1;
+      if (left.classification === "slow" && right.classification !== "slow") return -1;
+      if (right.classification === "slow" && left.classification !== "slow") return 1;
+      return right.stockQuantity - left.stockQuantity;
+    })
+    .slice(0, INVENTORY_INSIGHT_DISPLAY_LIMIT);
+  const rows = displayed
     .map((insight) => {
       const coverage = insight.coverageDays === null
         ? "غير متاح لعدم وجود مبيعات"
@@ -156,6 +181,6 @@ export function buildInventoryInsightsContext(
       ].join(" | ");
     });
   return rows.length
-    ? `ملخص موثّق لحركة المخزون على مستوى المتغيرات:\n${rows.join("\n")}`
+    ? `ملخص موثّق لحركة المخزون على مستوى المتغيرات: ${totalVariants} متغيرًا إجمالياً؛ عرض أعلى ${rows.length} متغيرات ذات صلة.\n${rows.join("\n")}`
     : "لا توجد بيانات متغيرات نشطة موثّقة لعرضها.";
 }

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildInventoryInsightsContext,
   calculateInventoryVariantInsight,
+  INVENTORY_INSIGHT_DISPLAY_LIMIT,
 } from "./inventory-insights";
 import { normalizeFinalStoreText } from "./output-normalizer";
 
@@ -84,4 +85,25 @@ test("inventory insight text is normalized against internal names", () => {
   assert.match(normalized, /قراءة حركة المخزون/);
   assert.match(normalized, /تحليل متغير المخزون/);
   assert.match(normalized, /تحليل حركة المخزون/);
+});
+
+test("inventory display limits rows while retaining totals and full internal calculations", () => {
+  const insights = Array.from({ length: 14 }, (_, index) =>
+    calculateInventoryVariantInsight({
+      variantId: `variant-${index}`,
+      productName: `طرحة ${index}`,
+      color: index % 2 === 0 ? "أسود" : "أبيض",
+      size: "مقاس واحد",
+      stockQuantity: 20 + index,
+      minStockLevel: 5,
+      soldQuantity: index < 4 ? 90 : 0,
+      periodDays: 30,
+    }),
+  );
+  const context = buildInventoryInsightsContext(insights);
+
+  assert.match(context, /14 متغيرًا إجمالياً/);
+  assert.match(context, /عرض أعلى 10 متغيرات/);
+  assert.equal((context.match(/طرحة/g) ?? []).length, INVENTORY_INSIGHT_DISPLAY_LIMIT);
+  assert.equal(insights.length, 14);
 });

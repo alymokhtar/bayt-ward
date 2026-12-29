@@ -44,3 +44,10 @@ test("store-data output normalizes inventory insight internal names", () => {
   assert.match(answer, /تحليل متغير المخزون/);
   assert.match(answer, /تحليل حركة المخزون/);
 });
+
+test("store-data output normalizes inventory status values", () => {
+  const answer = normalizeFinalStoreText(
+    "بطيء_أو_راكدة | قارب_على_النفاد | سريع_الحركة | غير_متاح",
+  );
+  assert.equal(answer, "بطيء أو راكد | قارب على النفاد | سريع الحركة | غير متاح");
+});

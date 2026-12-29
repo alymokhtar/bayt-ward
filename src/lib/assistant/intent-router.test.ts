@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildIntentSystemPrompt,
   requiresInventoryInsights,
+  requiresStoreVariantInsights,
   routeAssistantIntent,
 } from "./intent-router";
 
@@ -21,6 +22,13 @@ test("routes deep inventory questions to store data and enables inventory insigh
   assert.equal(routeAssistantIntent(question), "store_data");
   assert.equal(requiresInventoryInsights(question), true);
   assert.equal(requiresInventoryInsights("اكتب منشورًا تسويقيًا"), false);
+});
+
+test("routes color and sales questions with store context to inventory insights", () => {
+  const question = "أي ألوان الطرح تتحرك أسرع في آخر 30 يوم؟";
+  assert.equal(routeAssistantIntent(question), "store_data");
+  assert.equal(requiresStoreVariantInsights(question), true);
+  assert.equal(requiresStoreVariantInsights("ما المقاسات المتاحة؟"), false);
 });
 
 test("mode prompts enforce internal-name privacy and web-source grounding", () => {

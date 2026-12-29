@@ -17,7 +17,7 @@ import { callGroq, type GroqRateLimitError } from "./groq-provider";
 import { sendGeminiRequest } from "./gemini-provider";
 import {
   buildIntentSystemPrompt,
-  requiresInventoryInsights,
+  requiresStoreVariantInsights,
   routeAssistantIntent,
   type AssistantIntent,
 } from "./intent-router";
@@ -311,7 +311,7 @@ export async function runAssistant(
     researchUnavailable,
     intent,
   );
-  if (intent === "store_data" && requiresInventoryInsights(currentQuestion)) {
+  if (intent === "store_data" && requiresStoreVariantInsights(currentQuestion)) {
     try {
       const inventoryInsights = await getInventoryVariantInsights(30);
       const inventoryContext = buildInventoryInsightsContext(inventoryInsights);

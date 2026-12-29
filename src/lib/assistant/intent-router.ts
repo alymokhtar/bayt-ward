@@ -20,7 +20,22 @@ const WEB_TOPIC_PATTERN =
 const STORE_DATA_PATTERN =
   /مبيعات|مبيعاتنا|مبيعاتي|المخزون|حد\s+إعادة\s+الطلب|إعادة\s+الطلب|المرتجعات|مرتجعات|مقارنة\s+شهرية|مقارنة\s+الشهور|أرباح|إيرادات|مشتريات|التكاليف|الأصناف\s+الأقل|منتجات\s+أقل|مصروفات|مبيعات\s+اليوم|مبيعات\s+الشهر|sales|inventory|reorder|returns|profit|revenue|purchase/iu;
 const INVENTORY_INSIGHTS_PATTERN =
-  /حركة\s+(?:الألوان|المقاسات|المتغيرات)|الألوان\s+(?:الأسرع|الأبطأ|الراكدة)|الأصناف\s+(?:الراكدة|الأسرع\s+حركة|الأبطأ)|سرعة\s+(?:دوران|حركة)\s+(?:المخزون|الأصناف)|أيام\s+التغطية|تغطية\s+المخزون|fast[-\s]?moving|slow[-\s]?moving|stock\s+coverage/iu;
+  /(?:حركة\s+(?:الألوان|المقاسات|المتغيرات)|الألوان\s+(?:الأسرع|الأبطأ|الراكدة)|الأصناف\s+(?:الراكدة|الأسرع\s+حركة|الأبطأ)|سرعة\s+(?:دوران|حركة)\s+(?:المخزون|الأصناف)|أيام\s+التغطية|تغطية\s+المخزون|fast[-\s]?moving|slow[-\s]?moving|stock\s+coverage)/iu;
+const STORE_VARIANT_CONTEXT_PATTERN =
+  /(?:الطرح|الطرحات|المتجر|بيت\s*ورد|المخزون)/iu;
+const STORE_VARIANT_DETAIL_PATTERN =
+  /(?:الأكثر\s+مبيعاً|الأكثر\s+مبيعًا|الأقل\s+مبيعاً|الأقل\s+مبيعًا|مقاسات|ألوان|لون|أسرع|أبطأ|راكدة|30\s*يوم)/iu;
+
+export function requiresStoreVariantInsights(question: string): boolean {
+  const normalized = question.normalize("NFC").replace(/\s+/g, " ").trim();
+  return (
+    requiresInventoryInsights(normalized) ||
+    (
+      STORE_VARIANT_CONTEXT_PATTERN.test(normalized) &&
+      STORE_VARIANT_DETAIL_PATTERN.test(normalized)
+    )
+  );
+}
 
 export function requiresInventoryInsights(question: string): boolean {
   return INVENTORY_INSIGHTS_PATTERN.test(
@@ -33,7 +48,7 @@ export function routeAssistantIntent(question: string): AssistantIntent {
   if (EXPLICIT_WEB_PATTERN.test(normalized) || WEB_TOPIC_PATTERN.test(normalized)) {
     return "web_research";
   }
-  if (STORE_DATA_PATTERN.test(normalized) || requiresInventoryInsights(normalized)) {
+  if (STORE_DATA_PATTERN.test(normalized) || requiresStoreVariantInsights(normalized)) {
     return "store_data";
   }
   return "general";
