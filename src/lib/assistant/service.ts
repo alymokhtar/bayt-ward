@@ -45,6 +45,11 @@ import {
 import { ASSISTANT_SYSTEM_PROMPT } from "./prompt";
 import { selectRecentAssistantMessages } from "./conversation-context";
 import { ZodError } from "zod";
+import {
+  normalizeFinalStoreFacts,
+  normalizeFinalStoreTables,
+  normalizeFinalStoreText,
+} from "./output-normalizer";
 import type {
   AssistantFilters,
   AssistantFact,
@@ -465,11 +470,24 @@ export async function runAssistant(
     finalAnswer = "توقف التحليل عند بلوغ الحد الآمن لجولات الأدوات. اعرض النتائج المتاحة، ويمكنك تقسيم السؤال لمتابعة التحليل.";
   }
 
+  const normalizedFinalAnswer = intent === "store_data"
+    ? normalizeFinalStoreText(cleanAnswer(finalAnswer))
+    : cleanAnswer(finalAnswer);
+  const normalizedFacts = intent === "store_data"
+    ? normalizeFinalStoreFacts(allFacts)
+    : allFacts;
+  const normalizedTables = intent === "store_data"
+    ? normalizeFinalStoreTables(tables)
+    : tables;
+  const normalizedWarnings = intent === "store_data"
+    ? [...new Set([...warnings, ...toolWarnings])].map(normalizeFinalStoreText)
+    : [...new Set([...warnings, ...toolWarnings])];
+
   return {
-    answer: cleanAnswer(finalAnswer),
-    facts: uniqueFacts(allFacts),
-    tables,
-    warnings: [...new Set([...warnings, ...toolWarnings])],
+    answer: normalizedFinalAnswer,
+    facts: uniqueFacts(normalizedFacts),
+    tables: normalizedTables,
+    warnings: normalizedWarnings,
     sources,
     provider: selectedProvider,
     researchPerformed,
