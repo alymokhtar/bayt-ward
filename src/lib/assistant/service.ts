@@ -20,6 +20,7 @@ import {
   requestWithGeminiFallback,
   runGeminiFallback,
   TOOLLESS_ADVISORY_NOTICE,
+  TOOLLESS_VERIFIED_NOTICE,
   type AssistantProvider,
   type AssistantProviderPhase,
 } from "./provider-fallback";
@@ -108,6 +109,33 @@ function uniqueFacts(facts: AssistantFact[]): AssistantFact[] {
   });
 }
 
+function compactVerifiedContext(
+  facts: AssistantFact[],
+  tables: AssistantTable[],
+  warnings: string[],
+): string {
+  const compactFacts = facts.slice(0, 40).map((fact) => ({
+    label: fact.label,
+    value: fact.value,
+    ...(fact.unit ? { unit: fact.unit } : {}),
+    ...(fact.period ? { period: fact.period } : {}),
+    quality: fact.quality ?? "system",
+  }));
+  const compactTables = tables.slice(0, 8).map((table) => ({
+    title: table.title,
+    rows: table.rows.slice(0, 20),
+  }));
+  const compactWarnings = warnings
+    .filter((warning) => warning.trim())
+    .slice(0, 12);
+  const context = JSON.stringify({
+    ...(compactFacts.length ? { facts: compactFacts } : {}),
+    ...(compactTables.length ? { tables: compactTables } : {}),
+    ...(compactWarnings.length ? { warnings: compactWarnings } : {}),
+  });
+  return context.slice(0, 12_000);
+}
+
 export async function runAssistant(
   inputMessages: AssistantMessage[],
   filters: AssistantFilters = { channel: "ALL" },
@@ -141,20 +169,31 @@ export async function runAssistant(
     if (remaining <= 0) throw new Error("GROQ_TIMEOUT");
     return Math.min(limits.timeoutMs, MAX_PROVIDER_CALL_TIMEOUT_MS, remaining);
   };
+  const allFacts: AssistantFact[] = [];
+  const tables: AssistantTable[] = [];
+  const toolWarnings: string[] = [];
   const callGeminiWithoutTools = async (
     requestOptions: AssistantProviderRequest,
   ): Promise<AssistantProviderCompletion> => {
     if (!geminiConfig) throw new Error("GEMINI_NOT_CONFIGURED");
+    const verifiedContext = compactVerifiedContext(
+      allFacts,
+      tables,
+      toolWarnings,
+    );
     const completion = await sendGeminiRequest(
       geminiConfig,
-      createToollessAdvisoryRequest(requestOptions),
+      createToollessAdvisoryRequest(requestOptions, verifiedContext),
     );
     if (completion.toolCalls.length > 0) {
       throw new Error("GEMINI_TOOL_CALL_WITHOUT_TOOLS");
     }
+    const notice = verifiedContext
+      ? TOOLLESS_VERIFIED_NOTICE
+      : TOOLLESS_ADVISORY_NOTICE;
     return {
       ...completion,
-      content: `${TOOLLESS_ADVISORY_NOTICE}\n\n${completion.content}`.trim(),
+      content: `${notice}\n\n${completion.content}`.trim(),
     };
   };
 
@@ -252,9 +291,6 @@ export async function runAssistant(
     researchUnavailable,
   );
   const toolDefinitions = getAssistantToolDefinitions();
-  const allFacts: AssistantFact[] = [];
-  const tables: AssistantTable[] = [];
-  const toolWarnings: string[] = [];
   const seenCalls = new Set<string>();
   let totalToolCalls = 0;
   let finalAnswer = "";
