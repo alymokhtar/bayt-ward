@@ -17,7 +17,6 @@ import {
   MessageCircle,
   BadgePercent,
   Coins,
-  Bot,
 } from "lucide-react";
 
 export const STORE_NAME = "Bayt Ward";
@@ -148,12 +147,6 @@ export const NAV_ITEMS = [
     href: "/settings",
     icon: Settings,
     roles: ["ADMIN", "MANAGER", "CASHIER", "SELLER"],
-  },
-  {
-    title: "المساعد الذكي",
-    href: "/assistant",
-    icon: Bot,
-    roles: ["ADMIN"],
   },
 ];
 
